@@ -43,20 +43,11 @@ set(ISAACTELEOP_CMAKE_ARGS
     -DENABLE_CLOUDXR_BUNDLE_CHECK=ON)
 set(TELEOP_ROS2_EXAMPLE_DIR "${ISAACTELEOP_SRC}/examples/teleop_ros2")
 set(TELEOP_ROS2_PYTHON_DIR "${ISAACTELEOP_SRC}/examples/teleop_ros2/python")
-set(TELEOP_ROS2_NODE_SCRIPT
-    "${TELEOP_ROS2_PYTHON_DIR}/teleop_ros2_node.py")
+set(TELEOP_ROS2_NODE_SCRIPT "${CMAKE_CURRENT_SOURCE_DIR}/scripts/teleop_ros2_node.py")
 set(TELEOP_ROS2_HELPER_MODULES
-    "${TELEOP_ROS2_PYTHON_DIR}/assets.py"
-    "${TELEOP_ROS2_PYTHON_DIR}/constants.py"
-    "${TELEOP_ROS2_PYTHON_DIR}/geometry.py"
-    "${TELEOP_ROS2_PYTHON_DIR}/messages.py"
-    "${TELEOP_ROS2_PYTHON_DIR}/node_parameters.py"
-    "${TELEOP_ROS2_PYTHON_DIR}/session_config.py"
-    "${TELEOP_ROS2_PYTHON_DIR}/tensor_group_helpers.py"
-    "${TELEOP_ROS2_PYTHON_DIR}/teleop_profiles.py")
-set(TELEOP_ROS2_RETARGETERS_PACKAGE teleop_ros2_retargeters)
-set(TELEOP_ROS2_RETARGETERS_DIR
-    "${TELEOP_ROS2_PYTHON_DIR}/${TELEOP_ROS2_RETARGETERS_PACKAGE}")
+    "${TELEOP_ROS2_EXAMPLE_DIR}/scripts/fetch_sharpa_wave_urdfs.py")
+set(TELEOP_ROS2_PACKAGE_DIR
+    "${TELEOP_ROS2_PYTHON_DIR}/isaaccapture_examples/teleop_ros2")
 
 foreach(required_path IN ITEMS
     "${ISAACTELEOP_SRC}/CMakeLists.txt"
@@ -64,7 +55,7 @@ foreach(required_path IN ITEMS
     ${TELEOP_ROS2_HELPER_MODULES}
     "${TELEOP_ROS2_EXAMPLE_DIR}/assets"
     "${TELEOP_ROS2_EXAMPLE_DIR}/configs"
-    "${TELEOP_ROS2_RETARGETERS_DIR}")
+    "${TELEOP_ROS2_PACKAGE_DIR}")
   if(NOT EXISTS "${required_path}")
     message(FATAL_ERROR
       "Missing Teleop ROS 2 Python source: ${required_path}\n"
@@ -77,6 +68,8 @@ file(GLOB_RECURSE ISAACTELEOP_SOURCE_DEPENDENCIES
   CONFIGURE_DEPENDS
   "${ISAACTELEOP_SRC}/CMakeLists.txt"
   "${ISAACTELEOP_SRC}/VERSION"
+  "${ISAACTELEOP_SRC}/LICENSE.md"
+  "${ISAACTELEOP_SRC}/LICENSES/*"
   "${ISAACTELEOP_SRC}/pyproject.toml"
   "${ISAACTELEOP_SRC}/cmake/*"
   "${ISAACTELEOP_SRC}/deps/*"
@@ -112,10 +105,10 @@ add_custom_target(isaacteleop_python_wheel ALL
   DEPENDS "${ISAACTELEOP_WHEEL_STAMP}"
 )
 
-ament_python_install_package(
-  ${TELEOP_ROS2_RETARGETERS_PACKAGE}
-  PACKAGE_DIR "${TELEOP_ROS2_RETARGETERS_DIR}"
-)
+# Preserve the upstream PEP 420 namespace without adding an __init__.py.
+install(DIRECTORY "${TELEOP_ROS2_PACKAGE_DIR}"
+  DESTINATION "${PYTHON_INSTALL_DIR}/isaaccapture_examples"
+  FILES_MATCHING PATTERN "*.py")
 
 install(CODE "
   set(_isaacteleop_install_prefix \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}\")
@@ -129,7 +122,8 @@ install(CODE "
       --no-index
       --find-links \"${ISAACTELEOP_WHEEL_DIR}\"
       --no-deps
-      isaacteleop[cloudxr,retargeters,grounding]
+      isaaccapture[cloudxr,retargeters,grounding]
+      isaacteleop
     RESULT_VARIABLE _isaacteleop_install_result
     OUTPUT_VARIABLE _isaacteleop_install_stdout
     ERROR_VARIABLE _isaacteleop_install_stderr
@@ -156,13 +150,33 @@ install(PROGRAMS
   RENAME teleop_ros2_node
 )
 
-# Match upstream teleop_ros2 packaging: node_parameters.py defaults its
-# config_asset_root to the example root (parent of python/), so install these
-# under lib/ beside isaac_teleop_core/.
+install(PROGRAMS
+  scripts/install_manus.sh
+  scripts/fetch_sharpa_wave_urdfs.sh
+  DESTINATION lib/${PROJECT_NAME}
+)
+
+# The ROS entrypoint selects this asset root; upstream defaults to its source tree.
 install(DIRECTORY
   "${TELEOP_ROS2_EXAMPLE_DIR}/assets"
   "${TELEOP_ROS2_EXAMPLE_DIR}/configs"
   DESTINATION lib
 )
+
+# Install tests independently of BUILD_TESTING so binary packages can be tested.
+file(GLOB TELEOP_UNIT_TEST_FILES CONFIGURE_DEPENDS
+  "${ISAACTELEOP_SRC}/tests/python/examples/teleop_ros2/test_*.py")
+install(FILES ${TELEOP_UNIT_TEST_FILES}
+  DESTINATION share/${PROJECT_NAME}/test)
+
+if(BUILD_TESTING)
+  find_package(ament_cmake_pytest REQUIRED)
+  foreach(test_file IN LISTS TELEOP_UNIT_TEST_FILES)
+    get_filename_component(test_name "${test_file}" NAME_WE)
+    ament_add_pytest_test(${test_name} "${test_file}"
+      APPEND_ENV PYTHONPATH=${CMAKE_INSTALL_PREFIX}/${PYTHON_INSTALL_DIR}
+      TIMEOUT 60)
+  endforeach()
+endif()
 
 ament_package()

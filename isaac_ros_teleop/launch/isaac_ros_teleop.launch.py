@@ -16,12 +16,18 @@
 
 """Launch the IsaacTeleop ROS 2 publisher node."""
 
+import platform
+
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument
+from launch.actions import DeclareLaunchArgument, SetEnvironmentVariable
 from launch.conditions import IfCondition
-from launch.substitutions import EnvironmentVariable, LaunchConfiguration, PythonExpression
+from launch.substitutions import (
+    EnvironmentVariable, EqualsSubstitution, IfElseSubstitution, LaunchConfiguration,
+    PythonExpression,
+)
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
+from launch_ros.substitutions import FindPackagePrefix
 
 # G1 TriHand finger joint names in TriHand retargeter order:
 # thumb_rotation, thumb_proximal, thumb_distal,
@@ -76,6 +82,49 @@ def generate_launch_description() -> LaunchDescription:
             description='Topic for raw msgpack-encoded controller state (ByteMultiArray)',
         ),
         DeclareLaunchArgument(
+            name='hand_topic',
+            default_value='xr_teleop/hand',
+            description='Topic for tracked hand poses (NamedPoseArray)',
+        ),
+        DeclareLaunchArgument(
+            name='full_body_topic',
+            default_value='xr_teleop/full_body',
+            description='Topic for full-body tracking output',
+        ),
+        DeclareLaunchArgument(
+            name='teleop_mode',
+            default_value='controller_teleop',
+            description='Upstream teleop mode.',
+        ),
+        DeclareLaunchArgument(
+            name='hand_retargeter',
+            default_value='mode_default',
+            description='Upstream hand retargeter.',
+        ),
+        DeclareLaunchArgument(
+            name='hand_tracking_provider',
+            default_value='native',
+            description='Hand-tracking provider: native OpenXR hands or manus.',
+        ),
+        DeclareLaunchArgument(
+            name='mcap_replay_path',
+            default_value='',
+            description='MCAP input for replay without live XR hardware.',
+        ),
+        DeclareLaunchArgument(
+            name='config_asset_root',
+            default_value='',
+            description=(
+                'Directory containing teleop_ros2 configs/ and assets/. '
+                'Leave empty to use the installed Isaac Teleop assets.'
+            ),
+        ),
+        DeclareLaunchArgument(
+            name='pedal_collection_id',
+            default_value='generic_3axis_pedal',
+            description='DeviceIO foot-pedal collection for hand teleoperation.',
+        ),
+        DeclareLaunchArgument(
             name='rate_hz',
             default_value='60.0',
             description='Publishing rate in Hz',
@@ -94,6 +143,12 @@ def generate_launch_description() -> LaunchDescription:
             name='left_wrist_frame',
             default_value='left_wrist',
             description='TF child frame name for the left wrist',
+        ),
+        DeclareLaunchArgument(
+            name='ee_poses_frame',
+            default_value='world',
+            choices=['world', 'head'],
+            description='Reference frame for end-effector poses and wrist TFs.',
         ),
         DeclareLaunchArgument(
             name='head_frame',
@@ -181,6 +236,13 @@ def generate_launch_description() -> LaunchDescription:
     ]
 
     use_sim_time = ParameterValue(LaunchConfiguration('use_sim_time'), value_type=bool)
+    manus_plugin_path = [
+        EnvironmentVariable('ISAAC_ROS_WS'),
+        '/isaac_ros_assets/teleop_plugins/manus/3.2.1/',
+        platform.machine(),
+        '/IsaacTeleop/install/plugins:',
+        EnvironmentVariable('ISAAC_TELEOP_PLUGIN_PATH', default_value=''),
+    ]
 
     teleop_publisher_node = Node(
         package='isaac_teleop_core',
@@ -188,13 +250,21 @@ def generate_launch_description() -> LaunchDescription:
         name='teleop_ros2_node',
         parameters=[{
             'rate_hz': LaunchConfiguration('rate_hz'),
-            'mode': 'controller_teleop',
-            'hand_retargeter': 'trihand',
-            'hand_tracking_provider': 'native',
+            'mode': LaunchConfiguration('teleop_mode'),
+            'hand_retargeter': LaunchConfiguration('hand_retargeter'),
+            'hand_tracking_provider': LaunchConfiguration('hand_tracking_provider'),
+            'mcap_replay_path': LaunchConfiguration('mcap_replay_path'),
+            # Parent bringup launch files also forward an empty default.
+            'config_asset_root': IfElseSubstitution(
+                EqualsSubstitution(LaunchConfiguration('config_asset_root'), ''),
+                [FindPackagePrefix('isaac_teleop_core'), '/lib'],
+                LaunchConfiguration('config_asset_root')),
+            'pedal_collection_id': LaunchConfiguration('pedal_collection_id'),
             'world_frame': LaunchConfiguration('world_frame'),
             'right_wrist_frame': LaunchConfiguration('right_wrist_frame'),
             'left_wrist_frame': LaunchConfiguration('left_wrist_frame'),
             'head_frame': LaunchConfiguration('head_frame'),
+            'ee_poses_frame': LaunchConfiguration('ee_poses_frame'),
             'left_finger_joint_names': ParameterValue(
                 LaunchConfiguration('left_finger_joint_names'), value_type=list[str]
             ),
@@ -212,12 +282,14 @@ def generate_launch_description() -> LaunchDescription:
             'use_sim_time': use_sim_time,
         }],
         remappings=[
+            ('xr_teleop/hand', LaunchConfiguration('hand_topic')),
             ('xr_teleop/ee_poses', LaunchConfiguration('ee_pose_topic')),
             ('xr_teleop/root_twist', LaunchConfiguration('root_twist_topic')),
             ('xr_teleop/root_pose', LaunchConfiguration('root_pose_topic')),
             ('xr_teleop/head_pose', LaunchConfiguration('head_pose_topic')),
             ('xr_teleop/finger_joints', LaunchConfiguration('finger_joints_topic')),
             ('xr_teleop/controller_data', LaunchConfiguration('controller_data_topic')),
+            ('xr_teleop/full_body', LaunchConfiguration('full_body_topic')),
         ],
         output='screen',
     )
@@ -240,5 +312,13 @@ def generate_launch_description() -> LaunchDescription:
         ],
     )
 
+    manus_plugin_environment = SetEnvironmentVariable(
+        name='ISAAC_TELEOP_PLUGIN_PATH',
+        value=manus_plugin_path,
+        condition=IfCondition(PythonExpression([
+            "'", LaunchConfiguration('hand_tracking_provider'), "' == 'manus'",
+        ])),
+    )
+
     return LaunchDescription(
-        declared_arguments + [teleop_publisher_node, pose_reset_node])
+        declared_arguments + [manus_plugin_environment, teleop_publisher_node, pose_reset_node])

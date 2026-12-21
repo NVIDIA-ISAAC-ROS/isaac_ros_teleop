@@ -21,7 +21,7 @@ SPDX-License-Identifier: Apache-2.0
 <?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
 <package format="3">
   <name>isaac_teleop_core</name>
-  <version>5.1.0</version>
+  <version>5.2.0</version>
   <description>This package wraps IsaacTeleop as a ROS 2 package, which serves as the backend for Isaac ROS Teleop.</description>
   <maintainer email="isaac-ros-maintainers@nvidia.com">Isaac ROS Maintainers</maintainer>
   <license>Apache-2.0</license>
@@ -37,6 +37,7 @@ SPDX-License-Identifier: Apache-2.0
   <build_depend>python3-uv-pip-shim</build_depend>
 
   <exec_depend>adb</exec_depend>
+  <exec_depend>ament_index_python</exec_depend>
   <exec_depend>coturn</exec_depend>
   <exec_depend>git</exec_depend>
   <exec_depend>libatomic1</exec_depend>
@@ -62,6 +63,7 @@ SPDX-License-Identifier: Apache-2.0
   <exec_depend>python3-numpy</exec_depend>
   <exec_depend>python3-loop-rate-limiters-pip-shim</exec_depend>
   <exec_depend>python3-pin-pip-shim</exec_depend>
+  <exec_depend>pinocchio</exec_depend>
   <exec_depend>python3-pin-pink-pip-shim</exec_depend>
   <exec_depend>python3-scipy-pip-shim</exec_depend>
   <exec_depend>python3-torch-pip-shim</exec_depend>
@@ -69,6 +71,10 @@ SPDX-License-Identifier: Apache-2.0
   <exec_depend>python3-websockets-pip-shim</exec_depend>
   <exec_depend>python3-viser-pip-shim</exec_depend>
   <exec_depend>python3-yaml</exec_depend>
+
+  <test_depend>ament_cmake_pytest</test_depend>
+  <test_depend>builtin_interfaces</test_depend>
+  <test_depend>python3-pytest</test_depend>
 
   <export>
     <build_type>ament_cmake</build_type>
