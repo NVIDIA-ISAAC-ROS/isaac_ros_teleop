@@ -168,7 +168,7 @@ chmod +x "$src_overlay/scripts/download_cloudxr_runtime_sdk.sh"
 # Replace the pybind11 stub generator with a hermetic version that creates
 # minimal .pyi placeholders without fetching pybind11-stubgen from PyPI.
 # The cmake python_stubs target runs:
-#   uv run --project <stubgen_dir> python generate_stubs.py <module> <pkg_dir>
+#   uv run --project <stubgen_dir> python generate_stubs.py <module> <pkg_dir> <output_dir>
 # With no dependencies in stubgen_pyproject.toml, uv run creates an empty venv
 # (no network needed). The replacement generate_stubs.py writes a one-line .pyi
 # placeholder so cmake's build stamp (py.typed) is created and python_wheel can
@@ -184,30 +184,40 @@ stubgen_src="$src_overlay/src/core/python"
 # below) also covers this, but patching the generated source ensures the
 # setting holds even when uv reads its config from the project file.
 rm -f "$stubgen_src/pyproject.toml.in"
-# Two patches to pyproject.toml.in (which cmake instantiates into
+# Compatibility patches to pyproject.toml.in (which cmake instantiates into
 # python_package/Release/pyproject.toml):
 #
 # 1. python-preference "only-managed" → "system": prevents uv from trying to
 #    download a managed Python in RBE where there is no internet.
 #
 # 2. license = "Apache-2.0" → license = {text = "Apache-2.0"}: the SPDX-string
-#    form (PEP 639) is only recognized by setuptools >= 70. Ubuntu noble ships
+#    form (PEP 639) is only recognized by setuptools >= 77. Ubuntu noble ships
 #    setuptools 68.1.2, which expects the legacy {text = ...} object form. The
 #    string form triggers "must be valid exactly by one definition (2 matches)"
 #    in setuptools' JSON schema validation and aborts the wheel build.
+# Keep upstream's license-file list under the legacy tool.setuptools key.
 sed \
   -e 's/python-preference = "only-managed"/python-preference = "system"/' \
   -e 's/^license = "Apache-2.0"$/license = {text = "Apache-2.0"}/' \
+  -e '/^license-files = /d' \
+  -e '/^\[tool.setuptools\]$/a license-files = @ISAACCAPTURE_LICENSE_FILES@' \
   -e 's/optional-dependencies\.retargeters-lite/optional-dependencies.retargeters_lite/' \
+  -e 's/optional-dependencies\.desktop-mirror/optional-dependencies.desktop_mirror/' \
   "$ISAACTELEOP_SRC/src/core/python/pyproject.toml.in" \
   >"$stubgen_src/pyproject.toml.in"
+
+# The transition wheel uses the same legacy setuptools as the main wheel.
+rm -f "$src_overlay/src/compat/pyproject.toml"
+sed 's/^license = "Apache-2.0"$/license = {text = "Apache-2.0"}/' \
+  "$ISAACTELEOP_SRC/src/compat/pyproject.toml" \
+  >"$src_overlay/src/compat/pyproject.toml"
 
 # Patch runtime.py: _setup_openxr_dir copies libopenxr_cloudxr.so and
 # openxr_cloudxr.json with shutil.copy2, which preserves the source file's
 # read-only permissions (r-xr-xr-x from the Bazel sandbox). On subsequent
 # runs the destination files can't be overwritten → PermissionError. Fix:
 # chmod the destination to 0o644 before copying if it already exists.
-_runtime_relative_path="src/python/isaacteleop/cloudxr/runtime.py"
+_runtime_relative_path="src/python/isaaccapture/cloudxr/runtime.py"
 _runtime_source="$ISAACTELEOP_SRC/$_runtime_relative_path"
 _runtime_py="$src_overlay/$_runtime_relative_path"
 [[ -f $_runtime_source ]] || {
@@ -238,15 +248,15 @@ import sys
 from pathlib import Path
 
 def main() -> int:
-    if len(sys.argv) != 3:
-        print(f"Usage: {sys.argv[0]} <module_name> <package_dir>")
+    if len(sys.argv) != 4:
+        print(f"Usage: {sys.argv[0]} <module_name> <package_dir> <output_dir>")
         return 1
     module_name = sys.argv[1]
     package_dir = Path(sys.argv[2]).resolve()
     if not package_dir.exists():
         print(f"Package directory does not exist: {package_dir}", file=sys.stderr)
         return 1
-    pyi_path = package_dir / Path(*module_name.split(".")).with_suffix(".pyi")
+    pyi_path = Path(sys.argv[3]) / Path(*module_name.split(".")).with_suffix(".pyi")
     pyi_path.parent.mkdir(parents=True, exist_ok=True)
     if not pyi_path.exists():
         pyi_path.write_text("# Stub placeholder (hermetic build)\n")
@@ -518,6 +528,8 @@ fi
   "-DFETCHCONTENT_SOURCE_DIR_YAML-CPP=$ISAACTELEOP_TP_ROOT/yaml-cpp" \
   "-DFETCHCONTENT_SOURCE_DIR_PYBIND11=$ISAACTELEOP_TP_ROOT/pybind11" \
   "-DFETCHCONTENT_SOURCE_DIR_FLATBUFFERS=$ISAACTELEOP_TP_ROOT/flatbuffers" \
+  "-DFETCHCONTENT_SOURCE_DIR_SPDLOG=$ISAACTELEOP_TP_ROOT/spdlog" \
+  "-DFETCHCONTENT_SOURCE_DIR_LICENSE_LIST_DATA=$ISAACTELEOP_TP_ROOT/license-list-data-src" \
   "-DFETCHCONTENT_SOURCE_DIR_MCAP=$ISAACTELEOP_TP_ROOT/mcap" \
   \
   -DISAAC_TELEOP_PYTHON_CONFIGURED:BOOL=TRUE \
@@ -538,19 +550,22 @@ fi
 /usr/bin/cmake --build "$build_dir" --target python_wheel --parallel "$(/usr/bin/nproc)"
 
 shopt -s nullglob
-wheels=("$build_dir"/wheels/isaacteleop-*.whl)
-if [[ ${#wheels[@]} -ne 1 ]]; then
-  echo "Expected one isaacteleop wheel under $build_dir/wheels, found ${#wheels[@]}" >&2
+# Both distributions are required: isaaccapture declares the transition package
+# as a dependency, while the compatibility import itself lives in isaaccapture.
+wheels=("$build_dir"/wheels/isaaccapture-*.whl "$build_dir"/wheels/isaacteleop-*.whl)
+if [[ ${#wheels[@]} -ne 2 ]]; then
+  echo "Expected isaaccapture and isaacteleop transition wheels under $build_dir/wheels, found ${#wheels[@]}" >&2
   exit 1
 fi
 
-/usr/bin/python3 - "$ISAACTELEOP_MANIFEST" "$ISAACTELEOP_OUT_ROOT" "${wheels[0]}" <<'PY'
+/usr/bin/python3 - "$ISAACTELEOP_MANIFEST" "$ISAACTELEOP_OUT_ROOT" "${wheels[@]}" <<'PY'
+from contextlib import ExitStack
 import os
 import shutil
 import sys
 import zipfile
 
-manifest_path, out_root, wheel_path = sys.argv[1:]
+manifest_path, out_root, *wheel_paths = sys.argv[1:]
 
 with open(manifest_path, encoding="utf-8") as manifest_file:
     expected = {
@@ -559,8 +574,12 @@ with open(manifest_path, encoding="utf-8") as manifest_file:
         if line.strip() and not line.startswith("#")
     }
 
-with zipfile.ZipFile(wheel_path) as wheel:
-    actual = {name for name in wheel.namelist() if not name.endswith("/")}
+with ExitStack() as stack:
+    wheels = [stack.enter_context(zipfile.ZipFile(path)) for path in wheel_paths]
+    actual = {
+        name for wheel in wheels for name in wheel.namelist()
+        if not name.endswith("/")
+    }
     missing = sorted(expected - actual)
     extra = sorted(actual - expected)
     if missing or extra:
@@ -574,9 +593,10 @@ with zipfile.ZipFile(wheel_path) as wheel:
                 print(f"  {path}", file=sys.stderr)
         sys.exit(1)
 
-    for relpath in sorted(expected):
-        dest = os.path.join(out_root, relpath)
-        os.makedirs(os.path.dirname(dest), exist_ok=True)
-        with wheel.open(relpath) as src, open(dest, "wb") as dst:
-            shutil.copyfileobj(src, dst)
+    for wheel in wheels:
+        for relpath in sorted(name for name in wheel.namelist() if not name.endswith("/")):
+            dest = os.path.join(out_root, relpath)
+            os.makedirs(os.path.dirname(dest), exist_ok=True)
+            with wheel.open(relpath) as src, open(dest, "wb") as dst:
+                shutil.copyfileobj(src, dst)
 PY

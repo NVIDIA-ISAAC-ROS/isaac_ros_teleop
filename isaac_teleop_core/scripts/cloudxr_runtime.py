@@ -16,7 +16,7 @@
 
 """Run the Isaac Teleop CloudXR entry point."""
 
-from isaacteleop.cloudxr.__main__ import main
+from isaaccapture.cloudxr.__main__ import main
 
 
 if __name__ == '__main__':
